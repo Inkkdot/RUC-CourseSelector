@@ -51,6 +51,23 @@ def _windows_path_to_wsl_path(windows_path: str) -> Path:
     return Path(converted)
 
 
+def _wsl_path_to_windows_path(wsl_path: Path) -> str:
+    """将 WSL 路径转换为 Windows 路径，供 Windows 程序使用。"""
+    try:
+        result = subprocess.run(
+            ["wslpath", "-w", str(wsl_path)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise RuntimeError("无法将 WSL 路径转换为 Windows 路径。") from error
+    converted = result.stdout.strip()
+    if not converted:
+        raise RuntimeError("无法读取 Windows 配置目录路径。")
+    return converted
+
+
 def _wsl_local_app_data() -> Path:
     """返回 Windows 宿主机可读写的 LocalAppData 路径。"""
     local_app_data = os.environ.get("LOCALAPPDATA")
@@ -165,6 +182,11 @@ def launch_browser(url: str = SITE_URL) -> BrowserSession:
     profile_dir = browser_profile_dir()
     profile_dir.mkdir(parents=True, exist_ok=True)
     active_port = profile_dir / "DevToolsActivePort"
+    # Windows Chrome 不能可靠地解析 /mnt/c/... 这种 WSL 路径；启动参数
+    # 必须使用 C:\\... 形式，而端口文件仍通过 WSL 路径读取。
+    user_data_dir = (
+        _wsl_path_to_windows_path(profile_dir) if _is_wsl() else str(profile_dir)
+    )
     # 避免上次异常退出时遗留的端口文件被误认为新浏览器。
     active_port.unlink(missing_ok=True)
     process = subprocess.Popen(
@@ -172,7 +194,7 @@ def launch_browser(url: str = SITE_URL) -> BrowserSession:
             locate_browser(),
             "--remote-debugging-port=0",
             "--remote-allow-origins=*",
-            f"--user-data-dir={profile_dir}",
+            f"--user-data-dir={user_data_dir}",
             "--new-window",
             "--no-first-run",
             "--no-default-browser-check",
