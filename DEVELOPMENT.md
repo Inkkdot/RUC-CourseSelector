@@ -4,7 +4,7 @@
 
 ## 会话与鉴权
 
-- 起始页：`https://jw.ruc.edu.cn/Njw2017/index.html#/`
+- 起始页：`https://jw.ruc.edu.cn/secService/oauthlogin2`
 - 登录后业务接口前缀：
 
   ```text

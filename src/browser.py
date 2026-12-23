@@ -20,7 +20,7 @@ from websocket import WebSocket, WebSocketException, WebSocketTimeoutException, 
 from .paths import BROWSER_PROFILE_DIR, ensure_data_dirs
 
 
-SITE_URL = "https://jw.ruc.edu.cn/Njw2017/index.html#/"
+SITE_URL = "https://jw.ruc.edu.cn/secService/oauthlogin2"
 
 
 def _is_wsl() -> bool:
