@@ -215,6 +215,15 @@ def render_dashboard_html(csrf_token: str) -> str:
       <div class="field"><label>抢课限速 (req/s)</label><input id="cfgRps" type="number" step="0.5" min="0.1" /></div>
       <div class="field"><label>Burst 连击次数</label><input id="cfgBurstCount" type="number" min="1" /></div>
       <div class="field"><label>Burst 间隔 (s)</label><input id="cfgBurstInterval" type="number" step="0.05" min="0.05" /></div>
+      <div class="field">
+        <label>提交方式 (submit_mode)</label>
+        <select id="cfgSubmitMode">
+          <option value="api">api（直接发请求，最快）</option>
+          <option value="hybrid">hybrid（API 优先，未知错误回退点击）</option>
+          <option value="click">click（浏览器点击选课+自动确认弹窗）</option>
+        </select>
+      </div>
+      <div class="field"><label>CDP 调试端口（可选）</label><input id="cfgCdpPort" type="number" placeholder="click/hybrid 使用" /></div>
       <div class="field"><label>观测采样周期 (s)</label><input id="cfgObsInterval" type="number" step="0.5" min="0.5" /></div>
       <div class="field"><label>观测限速 (req/s)</label><input id="cfgObsRps" type="number" step="0.1" min="0.1" /></div>
       <div class="field"><label>Webhook 地址（可选）</label><input id="cfgWebhook" placeholder="飞书 / 钉钉 / Bark URL" /></div>
@@ -371,6 +380,8 @@ function renderOverview(d) {{
     document.getElementById("cfgRps").value = d.config.global_requests_per_second ?? 3.0;
     document.getElementById("cfgBurstCount").value = d.config.burst_count ?? 3;
     document.getElementById("cfgBurstInterval").value = d.config.burst_interval_seconds ?? 0.25;
+    document.getElementById("cfgSubmitMode").value = d.config.submit_mode || "api";
+    document.getElementById("cfgCdpPort").value = d.config.cdp_port || "";
     document.getElementById("cfgObsInterval").value = d.config.observer_interval_seconds ?? 4.0;
     document.getElementById("cfgObsRps").value = d.config.observer_rps ?? 1.5;
     document.getElementById("cfgWebhook").value = d.config.webhook_url || "";
@@ -399,6 +410,8 @@ async function saveConfig() {{
     global_requests_per_second: parseFloat(document.getElementById("cfgRps").value || "3"),
     burst_count: parseInt(document.getElementById("cfgBurstCount").value || "3", 10),
     burst_interval_seconds: parseFloat(document.getElementById("cfgBurstInterval").value || "0.25"),
+    submit_mode: document.getElementById("cfgSubmitMode").value,
+    cdp_port: document.getElementById("cfgCdpPort").value.trim() ? parseInt(document.getElementById("cfgCdpPort").value.trim(), 10) : null,
     observer_interval_seconds: parseFloat(document.getElementById("cfgObsInterval").value || "4"),
     observer_rps: parseFloat(document.getElementById("cfgObsRps").value || "1.5"),
     webhook_url: document.getElementById("cfgWebhook").value.trim() || null,

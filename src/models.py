@@ -91,4 +91,6 @@ class RunConfig:
     strategy: str = "safe"
     burst_count: int = 3
     burst_interval_seconds: float = 0.25
+    submit_mode: str = "api"
+    cdp_port: int | None = None
     profile_reauth: bool = False

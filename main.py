@@ -668,6 +668,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--strategy", choices=["safe", "burst"], default=None, help="抢课策略：safe 单次 / burst 连击")
     p_run.add_argument("--burst-count", type=int, default=None, help="burst 模式单轮连击次数")
     p_run.add_argument("--burst-interval", type=float, default=None, help="burst 模式连击间隔（秒）")
+    p_run.add_argument("--submit-mode", choices=["api", "click", "hybrid"], default=None, help="提交方式：api 直发 / click 浏览器点击确认 / hybrid API 优先失败回退点击")
+    p_run.add_argument("--cdp-port", type=int, default=None, help="click/hybrid 模式复用的 Chrome/Edge CDP 端口")
     p_run.add_argument("--profile-reauth", action="store_true", help="Tier 2：JWT 续期失败时尝试用 browser-profile 的 7 天 rememberMe 静默 OAuth2 重进")
     p_run.add_argument("--dry-run", action="store_true", help="发现余量仅记录/通知，不提交选课")
     p_run.add_argument("--watch-session", action="store_true", help="会话失效后监听 query-session.json 热重载")
@@ -890,6 +892,8 @@ def main(argv: list[str] | None = None) -> int:
                 if args.burst_interval is not None
                 else base_run.burst_interval_seconds
             ),
+            submit_mode=args.submit_mode or base_run.submit_mode,
+            cdp_port=args.cdp_port if args.cdp_port is not None else base_run.cdp_port,
             profile_reauth=True if args.profile_reauth else base_run.profile_reauth,
         )
         ext_mgr = ExtensionManager(

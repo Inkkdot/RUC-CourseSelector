@@ -86,8 +86,11 @@ uv run main.py add --code 00410448089
 uv run main.py list
 uv run main.py check
 
-# 4. 启动监控（支持 burst 连击、热重载与本机防休眠）
-uv run main.py run --schedule window_24h_5min --strategy burst --watch-session --watch-targets --keep-awake
+# 4. 启动监控（支持 burst 连击、api/click/hybrid 三种提交模式、热重载与本机防休眠）
+uv run main.py run --schedule window_24h_5min --strategy burst --submit-mode api --watch-session --watch-targets --keep-awake
+
+# 若希望保留浏览器自动点击「选课」+「确认选课?」弹窗兜底（需先开启 Chrome/Edge 远程调试端口）
+uv run main.py run --submit-mode hybrid --cdp-port 9222 --watch-session --watch-targets
 
 # 单次只读演练（绝不提交）
 uv run main.py run --code 00410448089 --schedule always --dry-run --once

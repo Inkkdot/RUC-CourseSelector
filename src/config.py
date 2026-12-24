@@ -69,6 +69,8 @@ class AppConfig:
     burst_count: int = 3
     burst_interval_seconds: float = 0.25
     max_submit_attempts: int = 3
+    submit_mode: str = "api"
+    cdp_port: int | None = None
     observer_interval_seconds: float = 4.0
     observer_rps: float = 1.5
     observer_is_fresh: bool = False
@@ -88,6 +90,8 @@ class AppConfig:
             "burst_count": self.burst_count,
             "burst_interval_seconds": self.burst_interval_seconds,
             "max_submit_attempts": self.max_submit_attempts,
+            "submit_mode": self.submit_mode,
+            "cdp_port": self.cdp_port,
             "observer_interval_seconds": self.observer_interval_seconds,
             "observer_rps": self.observer_rps,
             "observer_is_fresh": self.observer_is_fresh,
@@ -115,6 +119,11 @@ class AppConfig:
         )
         webhook_val = data.get("webhook_url")
         proxy_val = data.get("proxy_url")
+        submit_mode = str(data.get("submit_mode") or "api").strip().lower()
+        if submit_mode not in ("api", "click", "hybrid"):
+            submit_mode = "api"
+        raw_cdp = data.get("cdp_port")
+        cdp_port = int(raw_cdp) if raw_cdp not in (None, "", 0, "0") else None
         return cls(
             features=FeatureFlags.from_dict(data.get("features")),
             schedule_mode=schedule_mode,
@@ -123,6 +132,8 @@ class AppConfig:
             burst_count=max(1, int(data.get("burst_count", 3))),
             burst_interval_seconds=max(0.05, float(data.get("burst_interval_seconds", 0.25))),
             max_submit_attempts=max(1, int(data.get("max_submit_attempts", 3))),
+            submit_mode=submit_mode,
+            cdp_port=cdp_port,
             observer_interval_seconds=max(0.5, float(data.get("observer_interval_seconds", 4.0))),
             observer_rps=max(0.1, float(data.get("observer_rps", 1.5))),
             observer_is_fresh=_parse_bool(
@@ -174,6 +185,9 @@ class AppConfig:
             return self.merge_patch({clean_key: float(raw_value)})
         if clean_key in ("burst_count", "max_submit_attempts"):
             return self.merge_patch({clean_key: int(raw_value)})
+        if clean_key == "cdp_port":
+            val = raw_value.strip()
+            return self.merge_patch({"cdp_port": int(val) if val else None})
         return self.merge_patch({clean_key: raw_value})
 
     def to_run_config(self) -> RunConfig:
@@ -197,6 +211,8 @@ class AppConfig:
             strategy="burst" if self.features.enable_burst else "safe",
             burst_count=self.burst_count,
             burst_interval_seconds=self.burst_interval_seconds,
+            submit_mode=self.submit_mode,
+            cdp_port=self.cdp_port,
             profile_reauth=self.features.enable_profile_reauth,
         )
 

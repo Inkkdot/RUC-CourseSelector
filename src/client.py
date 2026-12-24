@@ -832,14 +832,17 @@ def _classify_submit_error(error_code: str, message: str) -> SubmitResult:
         return SubmitResult.SUCCESS
     if error_code == "eywxt.save.cantXkByCopy.error":
         return SubmitResult.ALREADY_SELECTED
+    if error_code == "eywxt.save.stuLimit.error":
+        return SubmitResult.NO_CAPACITY
     if _looks_like_rate_limit(error_code, message):
         return SubmitResult.RATE_LIMITED
     if _looks_like_session_error(error_code, message):
         return SubmitResult.SESSION_EXPIRED
     combined = f"{error_code} {message}"
+    combined_lower = combined.lower()
     if any(term in combined for term in ("已选", "重复选课", "cantXkByCopy")):
         return SubmitResult.ALREADY_SELECTED
-    if any(term in combined for term in ("已满", "无余量", "名额", "容量")):
+    if any(term in combined for term in ("已满", "无余量", "名额", "容量")) or "stulimit" in combined_lower:
         return SubmitResult.NO_CAPACITY
     if any(term in combined for term in ("频繁", "繁忙", "稍后", "拥堵", "排队", "busy")):
         return SubmitResult.BUSY

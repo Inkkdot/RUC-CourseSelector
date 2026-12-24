@@ -11,8 +11,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .browser_click import BrowserClickSubmitter
 from .capture import silent_reauth_from_profile
-from .client import AvailabilityResult, BrowserSessionCourseClient, CategorySnapshot, CourseClient, RequestLimiter
+from .client import AvailabilityResult, BrowserSessionCourseClient, CategorySnapshot, CourseClient, RequestLimiter, SubmissionResult
 from .models import Availability, CourseTarget, RunConfig, SubmitResult
 from .notify import Notifier
 from .paths import STATS_PATH, STATUS_PATH, ensure_data_dirs
@@ -339,7 +340,7 @@ class CourseRunner:
                     await self.limiter.wait()
                     self._submit_attempts[target.key] = self._submit_attempts.get(target.key, 0) + 1
                     self._submits_total += 1
-                    submit_res = await self.client.submit(target)
+                    submit_res = await self._submit_target(target)
                     if self.extensions is not None:
                         await self.extensions.emit(
                             "on_submit_result",
@@ -457,6 +458,19 @@ class CourseRunner:
             consecutive_errors = 0
             self._session_expired_notified = False
             await self._wait_or_stop(self.config.query_interval_seconds, batch_stop=batch_stop)
+
+    async def _submit_target(self, target: CourseTarget) -> SubmissionResult:
+        mode = str(self.config.submit_mode or "api").strip().lower()
+        cdp_port = self.config.cdp_port
+        if mode == "click":
+            if not cdp_port:
+                return SubmissionResult(SubmitResult.UNKNOWN, "submit_mode=click 需要配置 cdp_port。")
+            return await BrowserClickSubmitter(cdp_port).submit(target)
+        api_res = await self.client.submit(target)
+        if mode == "hybrid" and api_res.status is SubmitResult.UNKNOWN and cdp_port:
+            self.logger.info("%s：API 返回 unknown（%s），自动回退浏览器点击提交……", target.class_name, api_res.message)
+            return await BrowserClickSubmitter(cdp_port).submit(target)
+        return api_res
 
     async def _poll_group(
         self, targets: list[CourseTarget]

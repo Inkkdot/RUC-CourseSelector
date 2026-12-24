@@ -43,6 +43,8 @@ from src.bootstrap import (
     parse_codes,
     parse_kbinfo_to_sksj,
 )
+from src.browser import browser_profile_dir, launch_browser
+from src.browser_click import BrowserClickSubmitter
 from src.config import AppConfig, ConfigStore
 from src.extensions import ExtensionManager
 from src.gui import GuiController, create_gui_server
@@ -187,6 +189,7 @@ class ErrorClassificationTests(unittest.TestCase):
     def test_submit_error_mapping(self) -> None:
         self.assertIs(_classify_submit_error("success", "success"), SubmitResult.SUCCESS)
         self.assertIs(_classify_submit_error("eywxt.save.cantXkByCopy.error", "已选"), SubmitResult.ALREADY_SELECTED)
+        self.assertIs(_classify_submit_error("eywxt.save.stuLimit.error", "eywxt.save.stuLimit.error"), SubmitResult.NO_CAPACITY)
         self.assertIs(_classify_submit_error("HTTP_STATUS.429", "HTTP_STATUS.429"), SubmitResult.RATE_LIMITED)
         self.assertIs(_classify_submit_error("security.httpstatu.401.1006", ""), SubmitResult.SESSION_EXPIRED)
         self.assertIs(_classify_submit_error("err", "教学班人数已满"), SubmitResult.NO_CAPACITY)
@@ -775,6 +778,133 @@ class RealBrowserE2ETest(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_browser_click_with_confirm_dialog_and_hybrid_fallback(self) -> None:
+        fixture = make_live_schema_fixture()
+        course = fixture["data"]["showKclist"][0]
+        target = make_target(course)
+        state = {"save_called": 0, "confirm_clicked": 0}
+        html_page = f"""<!doctype html>
+<html><head><meta charset="utf-8"><title>student-select-course</title></head>
+<body>
+<table><tbody>
+  <tr>
+    <td>{course["kcbh"]}</td>
+    <td>{course["kth"]}</td>
+    <td>{course["ktmc_name"]}</td>
+    <td><button class="el-button" onclick="openBox()">选课</button></td>
+  </tr>
+</tbody></table>
+<div id="modal" class="el-message-box__wrapper" style="display:none;position:fixed;inset:0;width:400px;height:200px;">
+  <div class="el-message-box__btns">
+    <button class="el-button el-button--primary" onclick="confirmSelect()">确定</button>
+  </div>
+</div>
+<div id="toast" class="el-message__content" style="display:none;"></div>
+<script>
+function openBox() {{
+  document.getElementById('modal').style.display = 'block';
+}}
+async function confirmSelect() {{
+  document.getElementById('modal').style.display = 'none';
+  await fetch('/saveStuXkByRmdx', {{
+    method: 'POST',
+    headers: {{ 'Content-Type': 'application/json' }},
+    body: JSON.stringify({{ id: '{course["id"]}', confirmed: true }})
+  }});
+  const t = document.getElementById('toast');
+  t.textContent = '已选成功';
+  t.style.display = 'block';
+}}
+</script>
+</body></html>"""
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format, *args):
+                pass
+
+            def do_GET(self):
+                raw = html_page.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+                if "findKcInfoByflByRmdx" in self.path:
+                    resp = copy.deepcopy(fixture)
+                    resp["data"]["showKclist"][0]["xkrs"] = 49
+                    self._send(200, resp)
+                    return
+                if "saveStuXkByRmdx" in self.path:
+                    if body.get("confirmed"):
+                        state["save_called"] += 1
+                        state["confirm_clicked"] += 1
+                        self._send(200, {"errorCode": "success", "errorMessage": "success", "data": None})
+                    else:
+                        # Force API path to return unknown so hybrid falls back to click!
+                        self._send(200, {"errorCode": "custom.api.fallback", "errorMessage": "need ui"})
+                    return
+                self._send(404, {})
+
+            def _send(self, code: int, obj: dict) -> None:
+                data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        server, port = start_mock_server(Handler)
+        browser = None
+        td = tempfile.mkdtemp()
+        try:
+            tmp = Path(td)
+            browser = launch_browser(
+                f"http://127.0.0.1:{port}/student-select-course.html",
+                headless=True,
+                profile_dir_override=tmp / "prof",
+            )
+            time.sleep(0.8)
+
+            # Direct click mode test
+            clicker = BrowserClickSubmitter(browser.debugger_port)
+            res = clicker.submit_sync(target)
+            self.assertIs(res.status, SubmitResult.SUCCESS, f"click failed: {res}")
+            self.assertEqual(state["confirm_clicked"], 1)
+
+            # Hybrid fallback via CourseRunner
+            tstore = TargetStore(tmp / "targets.json")
+            tstore.add(target)
+            list_tpl = QueryTemplate(f"http://127.0.0.1:{port}/findKcInfoByflByRmdx", "{}", {"Content-Type": "application/json", "TOKEN": "t"})
+            save_tpl = QueryTemplate(f"http://127.0.0.1:{port}/saveStuXkByRmdx", "", {"Content-Type": "application/json", "TOKEN": "t"})
+            client = BrowserSessionCourseClient(QuerySession({"1": list_tpl}, save_tpl))
+            cfg = RunConfig(
+                query_interval_seconds=0.05,
+                max_submit_attempts=2,
+                schedule_mode=ScheduleMode.ALWAYS.value,
+                auto_renew_token=False,
+                submit_mode="hybrid",
+                cdp_port=browser.debugger_port,
+            )
+            runner = CourseRunner(client, tstore, cfg, status_path=tmp / "status.json", stats_path=tmp / "stats.json")
+            asyncio.run(runner.run([target]))
+            client.close()
+
+            self.assertEqual(state["confirm_clicked"], 2)
+            self.assertEqual(tstore.list(), [])
+        finally:
+            if browser is not None:
+                browser.close()
+            server.shutdown()
+            server.server_close()
+            import shutil
+            shutil.rmtree(td, ignore_errors=True)
 
 
 class ObserverAndAnalyzerTests(unittest.TestCase):
