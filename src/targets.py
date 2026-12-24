@@ -13,6 +13,12 @@ class TargetStore:
     def __init__(self, path: Path = TARGETS_PATH) -> None:
         self.path = path
 
+    def mtime(self) -> float | None:
+        try:
+            return self.path.stat().st_mtime
+        except OSError:
+            return None
+
     def list(self) -> list[CourseTarget]:
         if not self.path.exists():
             return []

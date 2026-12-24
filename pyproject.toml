@@ -1,10 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "ruc-courseselector"
-version = "0.1.0"
-description = "Local, session-based RUC course selection CLI"
+version = "0.3.0"
+description = "RUC course selection assistant with course-code sniping, local Web GUI, feature toggles, extensions, release-pattern observer, and server persistence."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "pyreadline3>=0.2; sys_platform == 'win32'",
+    "tzdata>=2024.1; sys_platform == 'win32'",
     "websocket-client>=1.8",
 ]
+
+[project.scripts]
+ruc-course = "main:main"
+
+[tool.setuptools]
+py-modules = ["main"]
+packages = ["src", "extensions"]

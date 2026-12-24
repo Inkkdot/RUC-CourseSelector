@@ -1,0 +1,23 @@
+services:
+  ruc-course-selector:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: ruc-course-selector
+    restart: unless-stopped
+    volumes:
+      - ../.data:/app/.data
+    environment:
+      - TZ=Asia/Shanghai
+      - RUC_SCHEDULE_MODE=${RUC_SCHEDULE_MODE:-window_24h_5min}
+      # 可选：实测校外公网可直连 jw.ruc.edu.cn (106.120.213.214)，仅在需要自定义出口时配置
+      - RUC_PROXY_URL=${RUC_PROXY_URL:-}
+      # 可选：飞书 / 钉钉 / Bark / 通用 Webhook 告警地址
+      - RUC_WEBHOOK_URL=${RUC_WEBHOOK_URL:-}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true

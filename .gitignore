@@ -5,15 +5,17 @@ build/
 dist/
 wheels/
 *.egg-info
+*.spec
 
 # Virtual environments
 .venv
 
-# Private runtime data: browser session, selected courses and logs
+# Private runtime data & secrets
 .data/
 artifacts/
 *.log
+.env
+*.bak
 
-#test
+# Local scratch tests
 test/
-tests/

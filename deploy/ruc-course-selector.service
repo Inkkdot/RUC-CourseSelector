@@ -1,0 +1,22 @@
+[Unit]
+Description=RUC Course Selector Persistent Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/RUC-CourseSelector
+Environment=RUC_SCHEDULE_MODE=window_24h_5min
+EnvironmentFile=-/opt/RUC-CourseSelector/.env
+ExecStart=/usr/local/bin/uv run --no-sync main.py run --schedule ${RUC_SCHEDULE_MODE} --strategy burst --burst-count 3 --burst-interval 0.25 --rps 3.0 --watch-session --watch-targets
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=15
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

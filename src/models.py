@@ -10,6 +10,7 @@ from typing import Any
 class Availability(StrEnum):
     AVAILABLE = "available"
     UNAVAILABLE = "unavailable"
+    RATE_LIMITED = "rate_limited"
     UNKNOWN = "unknown"
     SESSION_EXPIRED = "session_expired"
 
@@ -18,8 +19,10 @@ class SubmitResult(StrEnum):
     SUCCESS = "success"
     ALREADY_SELECTED = "already_selected"
     CATEGORY_LIMIT = "category_limit"
+    CONFLICT = "conflict"
     NO_CAPACITY = "no_capacity"
     BUSY = "busy"
+    RATE_LIMITED = "rate_limited"
     SESSION_EXPIRED = "session_expired"
     UNKNOWN = "unknown"
 
@@ -72,6 +75,20 @@ class CourseTarget:
 class RunConfig:
     max_courses: int = 5
     query_interval_seconds: float = 1.0
-    max_submit_attempts: int = 1
-    global_requests_per_second: int = 5
+    max_submit_attempts: int = 3
+    global_requests_per_second: float = 5.0
     busy_backoff_seconds: float = 5.0
+    rate_limit_backoff_seconds: float = 15.0
+    max_backoff_seconds: float = 30.0
+    schedule_mode: str = "window_5min"
+    auto_renew_token: bool = True
+    token_renew_margin_seconds: int = 1800
+    dry_run: bool = False
+    watch_session: bool = False
+    watch_targets: bool = False
+    proxy_url: str | None = None
+    webhook_url: str | None = None
+    strategy: str = "safe"
+    burst_count: int = 3
+    burst_interval_seconds: float = 0.25
+    profile_reauth: bool = False

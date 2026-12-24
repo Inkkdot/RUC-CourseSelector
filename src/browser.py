@@ -35,7 +35,6 @@ def _is_wsl() -> bool:
 
 
 def _windows_path_to_wsl_path(windows_path: str) -> Path:
-    """将 Windows 路径转换为 WSL 可访问的挂载路径。"""
     try:
         result = subprocess.run(
             ["wslpath", "-u", windows_path],
@@ -52,7 +51,6 @@ def _windows_path_to_wsl_path(windows_path: str) -> Path:
 
 
 def _wsl_path_to_windows_path(wsl_path: Path) -> str:
-    """将 WSL 路径转换为 Windows 路径，供 Windows 程序使用。"""
     try:
         result = subprocess.run(
             ["wslpath", "-w", str(wsl_path)],
@@ -69,7 +67,6 @@ def _wsl_path_to_windows_path(wsl_path: Path) -> str:
 
 
 def _wsl_local_app_data() -> Path:
-    """返回 Windows 宿主机可读写的 LocalAppData 路径。"""
     local_app_data = os.environ.get("LOCALAPPDATA")
     if not local_app_data:
         try:
@@ -90,28 +87,32 @@ def _wsl_local_app_data() -> Path:
 def browser_profile_dir() -> Path:
     """返回当前浏览器可读写的专用配置目录。"""
     if _is_wsl():
-        # Windows 浏览器未必有权限访问 /mnt 下的项目目录，因此不能复用项目内 .data。
         return _wsl_local_app_data() / "RUC-CourseSelector" / "browser-profile"
     return BROWSER_PROFILE_DIR
 
 
-def locate_browser() -> str:
+def locate_browsers() -> list[str]:
+    """按优先级返回所有可用浏览器路径；支持 RUC_BROWSER_PATH 覆盖。"""
+    override = os.environ.get("RUC_BROWSER_PATH")
+    candidates: list[str | Path] = []
+    if override:
+        candidates.append(override)
     system = platform.system()
     if _is_wsl():
         local_app_data = _wsl_local_app_data()
-        candidates = [
+        candidates.extend([
             "/mnt/c/Program Files/Google/Chrome/Application/chrome.exe",
             "/mnt/c/Program Files (x86)/Google/Chrome/Application/chrome.exe",
             local_app_data / "Google/Chrome/Application/chrome.exe",
             "/mnt/c/Program Files/Microsoft/Edge/Application/msedge.exe",
             "/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
             local_app_data / "Microsoft/Edge/Application/msedge.exe",
-        ]
+        ])
     else:
-        candidates = {
+        candidates.extend({
             "Darwin": [
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
             ],
             "Windows": [
                 os.path.expandvars(r"%PROGRAMFILES%\Google\Chrome\Application\chrome.exe"),
@@ -129,11 +130,22 @@ def locate_browser() -> str:
                 "chromium",
                 "chromium-browser",
             ],
-        }.get(system, [])
+        }.get(system, []))
+
+    found: list[str] = []
+    seen: set[str] = set()
     for candidate in candidates:
         resolved = shutil.which(str(candidate)) or str(candidate)
-        if Path(resolved).is_file():
-            return resolved
+        if resolved not in seen and Path(resolved).is_file():
+            found.append(resolved)
+            seen.add(resolved)
+    return found
+
+
+def locate_browser() -> str:
+    browsers = locate_browsers()
+    if browsers:
+        return browsers[0]
     if _is_wsl():
         raise FileNotFoundError("未找到 Windows 宿主机上的 Chrome 或 Edge，请先安装其中一个浏览器。")
     raise FileNotFoundError("未找到 Chrome 或 Edge，请先安装其中一个浏览器。")
@@ -141,75 +153,104 @@ def locate_browser() -> str:
 
 @dataclass
 class BrowserSession:
-    process: subprocess.Popen[Any]
+    process: subprocess.Popen[Any] | None
     debugger_port: int
+    attached: bool = False
 
     def close(self) -> None:
-        """关闭本次启动的浏览器及其全部子进程。"""
+        """关闭本次启动的浏览器及其全部子进程；若为 attach 模式则不关闭外部浏览器。"""
+        if self.attached or self.process is None:
+            return
         if self.process.poll() is not None:
             return
+        _terminate_process_tree(self.process)
+
+
+def _terminate_process_tree(process: subprocess.Popen[Any]) -> None:
+    if platform.system() == "Windows" or _is_wsl():
+        try:
+            subprocess.run(
+                ["taskkill.exe", "/PID", str(process.pid), "/T", "/F"],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError:
+            process.terminate()
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
         if platform.system() == "Windows" or _is_wsl():
-            try:
-                # Windows Chrome/Edge 会派生多个进程；仅结束父进程可能留下窗口。
-                subprocess.run(
-                    ["taskkill.exe", "/PID", str(self.process.pid), "/T", "/F"],
-                    check=False,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-            except OSError:
-                self.process.terminate()
+            process.kill()
         else:
             try:
-                os.killpg(self.process.pid, signal.SIGTERM)
+                os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
-                return
-        try:
-            self.process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            if platform.system() == "Windows" or _is_wsl():
-                self.process.kill()
-            else:
-                try:
-                    os.killpg(self.process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                pass
+    finally:
+        if process.stderr is not None and not process.stderr.closed:
+            process.stderr.close()
 
 
-def launch_browser(url: str = SITE_URL) -> BrowserSession:
-    """启动复用专用配置目录的独立浏览器窗口。"""
-    ensure_data_dirs()
-    profile_dir = browser_profile_dir()
-    profile_dir.mkdir(parents=True, exist_ok=True)
-    active_port = profile_dir / "DevToolsActivePort"
-    # Windows Chrome 不能可靠地解析 /mnt/c/... 这种 WSL 路径；启动参数
-    # 必须使用 C:\\... 形式，而端口文件仍通过 WSL 路径读取。
-    user_data_dir = (
-        _wsl_path_to_windows_path(profile_dir) if _is_wsl() else str(profile_dir)
-    )
-    # 避免上次异常退出时遗留的端口文件被误认为新浏览器。
+def attach_browser(debugger_port: int) -> BrowserSession:
+    """连接已开启远程调试端口的浏览器（不会在结束时关闭该浏览器）。"""
+    with urlopen(f"http://127.0.0.1:{debugger_port}/json/list", timeout=3):
+        return BrowserSession(process=None, debugger_port=debugger_port, attached=True)
+
+
+def _try_launch_single(
+    executable: str,
+    user_data_dir: str,
+    active_port: Path,
+    url: str,
+    *,
+    headless: bool,
+    no_sandbox: bool,
+    timeout: float = 15.0,
+    proxy_server: str | None = None,
+) -> BrowserSession:
     active_port.unlink(missing_ok=True)
+    args = [
+        executable,
+        "--remote-debugging-port=0",
+        "--remote-allow-origins=*",
+        f"--user-data-dir={user_data_dir}",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-notifications",
+    ]
+    if proxy_server:
+        args.append(f"--proxy-server={proxy_server}")
+    if headless:
+        args.extend(["--headless=new", "--disable-gpu", "--no-sandbox"])
+    else:
+        args.append("--new-window")
+        if no_sandbox:
+            args.extend(["--no-sandbox", "--disable-gpu"])
+    args.append(url)
+
     process = subprocess.Popen(
-        [
-            locate_browser(),
-            "--remote-debugging-port=0",
-            "--remote-allow-origins=*",
-            f"--user-data-dir={user_data_dir}",
-            "--new-window",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-notifications",
-            url,
-        ],
+        args,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         start_new_session=True,
     )
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if process.poll() is not None:
-            error = process.stderr.read().decode("utf-8", errors="replace").strip()
-            detail = f"：{error}" if error else ""
+        rc = process.poll()
+        if rc is not None:
+            error = ""
+            if process.stderr is not None:
+                try:
+                    error = process.stderr.read().decode("utf-8", errors="replace").strip()
+                finally:
+                    process.stderr.close()
+            detail = f"（code={rc}）：{error}" if error else f"（code={rc}）"
             raise RuntimeError(f"浏览器启动进程已退出{detail}")
         if active_port.exists():
             try:
@@ -219,8 +260,62 @@ def launch_browser(url: str = SITE_URL) -> BrowserSession:
             except (OSError, ValueError, IndexError):
                 pass
         time.sleep(0.2)
-    process.terminate()
-    raise TimeoutError("浏览器启动后无法连接本机 DevTools。")
+    _terminate_process_tree(process)
+    raise TimeoutError(f"浏览器启动后无法连接本机 DevTools（{Path(executable).name}）。")
+
+
+def launch_browser(
+    url: str = SITE_URL,
+    *,
+    headless: bool = False,
+    no_sandbox: bool | None = None,
+    profile_dir_override: Path | None = None,
+    proxy_server: str | None = None,
+) -> BrowserSession:
+    """启动复用专用配置目录的独立浏览器窗口；支持 headless 与沙箱/浏览器自动回退。"""
+    ensure_data_dirs()
+    profile_dir = profile_dir_override or browser_profile_dir()
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    active_port = profile_dir / "DevToolsActivePort"
+    user_data_dir = (
+        _wsl_path_to_windows_path(profile_dir) if _is_wsl() else str(profile_dir)
+    )
+
+    browsers = locate_browsers()
+    if not browsers:
+        if _is_wsl():
+            raise FileNotFoundError("未找到 Windows 宿主机上的 Chrome 或 Edge，请先安装其中一个浏览器。")
+        raise FileNotFoundError("未找到 Chrome 或 Edge，请先安装其中一个浏览器。")
+
+    env_no_sandbox = os.environ.get("RUC_BROWSER_NO_SANDBOX", "").strip() in ("1", "true", "yes")
+    explicit_no_sandbox = env_no_sandbox if no_sandbox is None else no_sandbox
+
+    attempts: list[tuple[str, bool]] = []
+    for executable in browsers:
+        if headless:
+            attempts.append((executable, True))
+        elif explicit_no_sandbox:
+            attempts.append((executable, True))
+        else:
+            attempts.append((executable, False))
+            # 受限终端/沙箱环境下 Chromium 159 可能以 0x80000003 退出，回退 --no-sandbox --disable-gpu。
+            attempts.append((executable, True))
+
+    errors: list[str] = []
+    for executable, use_no_sandbox in attempts:
+        try:
+            return _try_launch_single(
+                executable,
+                user_data_dir,
+                active_port,
+                url,
+                headless=headless,
+                no_sandbox=use_no_sandbox,
+                proxy_server=proxy_server,
+            )
+        except (RuntimeError, TimeoutError, OSError) as error:
+            errors.append(f"{Path(executable).name}[no_sandbox={use_no_sandbox}]: {error}")
+    raise RuntimeError("所有浏览器启动尝试均失败：" + " | ".join(errors))
 
 
 class NetworkMonitor:

@@ -1,0 +1,23 @@
+[Unit]
+Description=RUC Course Release Read-Only Observer Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/RUC-CourseSelector
+Environment=RUC_OBSERVER_INTERVAL=4.0
+Environment=RUC_OBSERVER_RPS=1.5
+EnvironmentFile=-/opt/RUC-CourseSelector/.env
+ExecStart=/usr/local/bin/uv run --no-sync main.py observe --interval ${RUC_OBSERVER_INTERVAL} --rps ${RUC_OBSERVER_RPS} --no-renew --watch-session
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=15
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
