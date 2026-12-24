@@ -494,11 +494,17 @@ class BrowserSessionCourseClient:
             )
 
         error_code = str(response.get("errorCode") or "")
-        message = str(response.get("errorMessage") or error_code)
-        classified = _classify_submit_error(error_code, message)
+        raw_message = str(response.get("errorMessage") or error_code)
+        params = response.get("errorMessageParam")
+        display_message = format_error_message(
+            error_code, raw_message, params if isinstance(params, list) else None
+        )
+        classified = _classify_submit_error(error_code, raw_message)
         return SubmissionResult(
             classified,
-            message if classified is SubmitResult.SUCCESS else (f"选课提交失败：{message}" if classified is SubmitResult.UNKNOWN else message),
+            display_message
+            if classified is not SubmitResult.UNKNOWN
+            else f"选课提交失败：{display_message}",
             rate_limit_remaining=rl_remaining,
             retry_after_seconds=retry_after,
         )
@@ -807,8 +813,111 @@ def _looks_like_rate_limit(error_code: str, message: str) -> bool:
     return "http_status.429" in normalized or "too many requests" in normalized or "限流" in normalized
 
 
+# 官方 errorMessage.zh_CN.json 实测导出的选课相关错误码映射（2026-12-24）
+_BUSY_401_CODES = frozenset({
+    "security.httpstatu.401.3011",
+    "security.httpstatu.401.3021",
+    "security.httpstatu.401.3031",
+})
+
+_EXACT_SUBMIT_ERRORS: dict[str, SubmitResult] = {
+    # ALREADY_SELECTED
+    "eywxt.save.cantXkByCopy.error": SubmitResult.ALREADY_SELECTED,
+    "eywxt.stuIsAlreadyXk.error": SubmitResult.ALREADY_SELECTED,
+    # NO_CAPACITY
+    "eywxt.save.stuLimit.error": SubmitResult.NO_CAPACITY,
+    "eywxt.save.xkrsDyPkrs.error": SubmitResult.NO_CAPACITY,
+    # CATEGORY_LIMIT
+    "eywxt.save.xfLimit.error": SubmitResult.CATEGORY_LIMIT,
+    "eywxt.save.msLimit.error": SubmitResult.CATEGORY_LIMIT,
+    "eywxt.save.zmsCckz.error": SubmitResult.CATEGORY_LIMIT,
+    # CONFLICT / 先修 / 互斥 / 志愿 / 资格限制
+    "eywxt.save.kbCt.error": SubmitResult.CONFLICT,
+    "eywxt.save.jcsjconflict.error": SubmitResult.CONFLICT,
+    "eywxt.save.hckcExists.error": SubmitResult.CONFLICT,
+    "eywxt.save.isExistsHckc.error": SubmitResult.CONFLICT,
+    "eywxt.save.notXxkc.error": SubmitResult.CONFLICT,
+    "eywxt.save.notXkZy.error": SubmitResult.CONFLICT,
+    "eywxt.save.notXkZyCf.error": SubmitResult.CONFLICT,
+    "eywxt.save.notEnoughBfb.error": SubmitResult.CONFLICT,
+    "eywxt.save.notEnoughJf.error": SubmitResult.CONFLICT,
+    "eywxt.save.xkzLimit.error": SubmitResult.CONFLICT,
+    "eywxt.save.noScope.error": SubmitResult.CONFLICT,
+    "eywxt.save.cantXkByTzd.error": SubmitResult.CONFLICT,
+    "eywxt.save.noPj.error": SubmitResult.CONFLICT,
+    "eywxt.save.noSf.error": SubmitResult.CONFLICT,
+    "eywxt.save.noXj.error": SubmitResult.CONFLICT,
+    "eywxt.save.noZc.error": SubmitResult.CONFLICT,
+    "eywxt.save.noZx.error": SubmitResult.CONFLICT,
+    # BUSY / 缓存重建 / 过载重试
+    "eywxt.query.xkCacheCreate.error": SubmitResult.BUSY,
+    "eywxt.save.xkCache.error": SubmitResult.BUSY,
+    "eywxt.save.xkTimeLimit.error": SubmitResult.BUSY,
+    "eywxt.save.apsjkz.error": SubmitResult.BUSY,
+    "security.httpstatu.401.3011": SubmitResult.BUSY,
+    "security.httpstatu.401.3021": SubmitResult.BUSY,
+    "security.httpstatu.401.3031": SubmitResult.BUSY,
+    # RATE_LIMITED
+    "HTTP_STATUS.429": SubmitResult.RATE_LIMITED,
+}
+
+_ERROR_MESSAGES_ZH: dict[str, str] = {
+    "HTTP_STATUS.429": "网络繁忙，请稍后再试",
+    "eywxt.query.xkCacheCreate.error": "选课数据初始化中，请稍等片刻再进行操作！",
+    "eywxt.save.apsjkz.error": "当前时间不在控制范围内",
+    "eywxt.save.cantXkByCopy.error": "无法进行重复选课！",
+    "eywxt.save.cantXkByTzd.error": "通知单与课程不匹配无法进行选课！",
+    "eywxt.save.hckcExists.error": "存在互斥课程，无法选择该课程",
+    "eywxt.save.isExistsHckc.error": "已存在互斥课程",
+    "eywxt.save.jcsjconflict.error": "该模式下节次时间冲突！",
+    "eywxt.save.kbCt.error": "该课程的上课时间与课程 [%s] 上课时间冲突，无法选择此课程！",
+    "eywxt.save.msLimit.error": "选课门数已经超过要求控制",
+    "eywxt.save.noPj.error": "未评教学生，无法进行选课",
+    "eywxt.save.noScope.error": "不在本次选课范围内，无法进行选课",
+    "eywxt.save.noSf.error": "未缴费学生，无法进行选课",
+    "eywxt.save.noXj.error": "无学籍学生，无法进行选课",
+    "eywxt.save.noZc.error": "未注册学生，无法进行选课",
+    "eywxt.save.noZx.error": "未在校学生，无法进行选课",
+    "eywxt.save.notEnoughBfb.error": "剩余百分比权重不够",
+    "eywxt.save.notEnoughJf.error": "剩余积分不够",
+    "eywxt.save.notXkZy.error": "未选择选课志愿！",
+    "eywxt.save.notXkZyCf.error": "选课志愿重复！",
+    "eywxt.save.notXxkc.error": "先修课程没有全部修读完，无法选择本课程",
+    "eywxt.save.stuLimit.error": "选课人数已经到达上限",
+    "eywxt.save.xfLimit.error": "选课学分已经超过要求控制",
+    "eywxt.save.xkCache.error": "选课缓存生成失败，请联系管理员",
+    "eywxt.save.xkTimeLimit.error": "当前时间没有开放处理！",
+    "eywxt.save.xkrsDyPkrs.error": "该课程限选人数已满，不能进行选课。",
+    "eywxt.save.xkzLimit.error": "不符合选课组条件，无法进行选课",
+    "eywxt.save.zmsCckz.error": "总门数超出控制门数限额",
+    "eywxt.stuIsAlreadyXk.error": "该学生已选择这门课程！",
+    "security.httpstatu.401.1006": "无效请求，可能没有登录或登录已过期(token无效)",
+    "security.httpstatu.401.3011": "在线人数过多。处理建议: 重试",
+    "security.httpstatu.401.3021": "在线终端数过多。处理建议: 重试",
+    "security.httpstatu.401.3031": "超限失败。处理建议: 重试",
+}
+
+
+def format_error_message(
+    error_code: str, raw_message: str = "", params: list[object] | None = None
+) -> str:
+    """将教务后端 i18n errorCode 翻译为可读中文提示（保留 %s 参数插值）。"""
+    template = _ERROR_MESSAGES_ZH.get(error_code.strip())
+    if not template:
+        return raw_message or error_code
+    if params and "%s" in template:
+        rendered = template
+        for item in params:
+            rendered = rendered.replace("%s", str(item), 1)
+        return f"{rendered} ({error_code})"
+    return f"{template} ({error_code})"
+
+
 def _looks_like_session_error(error_code: str, message: str) -> bool:
-    code_lower = error_code.strip().lower()
+    code_stripped = error_code.strip()
+    if code_stripped in _BUSY_401_CODES:
+        return False
+    code_lower = code_stripped.lower()
     if code_lower == "401" or code_lower.startswith("security.httpstatu.401"):
         return True
     normalized = f"{error_code} {message}".lower()
@@ -828,12 +937,12 @@ def _looks_like_session_error(error_code: str, message: str) -> bool:
 
 
 def _classify_submit_error(error_code: str, message: str) -> SubmitResult:
-    if error_code == "success":
+    code_stripped = error_code.strip()
+    if code_stripped == "success":
         return SubmitResult.SUCCESS
-    if error_code == "eywxt.save.cantXkByCopy.error":
-        return SubmitResult.ALREADY_SELECTED
-    if error_code == "eywxt.save.stuLimit.error":
-        return SubmitResult.NO_CAPACITY
+    exact = _EXACT_SUBMIT_ERRORS.get(code_stripped)
+    if exact is not None:
+        return exact
     if _looks_like_rate_limit(error_code, message):
         return SubmitResult.RATE_LIMITED
     if _looks_like_session_error(error_code, message):

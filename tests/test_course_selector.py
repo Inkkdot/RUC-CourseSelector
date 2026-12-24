@@ -32,6 +32,7 @@ from src.client import (
     _looks_like_login_page,
     _looks_like_session_error,
     _parse_rate_limit_headers,
+    format_error_message,
 )
 from src.models import Availability, CourseTarget, RunConfig, SubmitResult
 from src.notify import Notifier
@@ -189,9 +190,27 @@ class ErrorClassificationTests(unittest.TestCase):
     def test_submit_error_mapping(self) -> None:
         self.assertIs(_classify_submit_error("success", "success"), SubmitResult.SUCCESS)
         self.assertIs(_classify_submit_error("eywxt.save.cantXkByCopy.error", "已选"), SubmitResult.ALREADY_SELECTED)
+        self.assertIs(_classify_submit_error("eywxt.stuIsAlreadyXk.error", ""), SubmitResult.ALREADY_SELECTED)
         self.assertIs(_classify_submit_error("eywxt.save.stuLimit.error", "eywxt.save.stuLimit.error"), SubmitResult.NO_CAPACITY)
+        self.assertIs(_classify_submit_error("eywxt.save.xkrsDyPkrs.error", ""), SubmitResult.NO_CAPACITY)
+        self.assertIs(_classify_submit_error("eywxt.save.xfLimit.error", ""), SubmitResult.CATEGORY_LIMIT)
+        self.assertIs(_classify_submit_error("eywxt.save.msLimit.error", ""), SubmitResult.CATEGORY_LIMIT)
+        self.assertIs(_classify_submit_error("eywxt.save.zmsCckz.error", ""), SubmitResult.CATEGORY_LIMIT)
+        self.assertIs(_classify_submit_error("eywxt.save.kbCt.error", ""), SubmitResult.CONFLICT)
+        self.assertIs(_classify_submit_error("eywxt.save.hckcExists.error", ""), SubmitResult.CONFLICT)
+        self.assertIs(_classify_submit_error("eywxt.save.notXxkc.error", ""), SubmitResult.CONFLICT)
+        self.assertIs(_classify_submit_error("eywxt.save.noScope.error", ""), SubmitResult.CONFLICT)
+        self.assertIs(_classify_submit_error("eywxt.save.xkTimeLimit.error", ""), SubmitResult.BUSY)
+        self.assertIs(_classify_submit_error("eywxt.query.xkCacheCreate.error", ""), SubmitResult.BUSY)
+        self.assertFalse(_looks_like_session_error("security.httpstatu.401.3011", ""))
+        self.assertIs(_classify_submit_error("security.httpstatu.401.3011", ""), SubmitResult.BUSY)
+        self.assertIs(_classify_submit_error("security.httpstatu.401.3021", ""), SubmitResult.BUSY)
+        self.assertIs(_classify_submit_error("security.httpstatu.401.3031", ""), SubmitResult.BUSY)
         self.assertIs(_classify_submit_error("HTTP_STATUS.429", "HTTP_STATUS.429"), SubmitResult.RATE_LIMITED)
         self.assertIs(_classify_submit_error("security.httpstatu.401.1006", ""), SubmitResult.SESSION_EXPIRED)
+        translated = format_error_message("eywxt.save.kbCt.error", "eywxt.save.kbCt.error", ["高等数学"])
+        self.assertIn("高等数学", translated)
+        self.assertIn("上课时间冲突", translated)
         self.assertIs(_classify_submit_error("err", "教学班人数已满"), SubmitResult.NO_CAPACITY)
         self.assertIs(_classify_submit_error("err", "系统繁忙，请稍后再试"), SubmitResult.BUSY)
         self.assertIs(_classify_submit_error("err", "超过课程类别学分上限"), SubmitResult.CATEGORY_LIMIT)
