@@ -29,4 +29,6 @@ jobs:
         run: uv sync --python ${{ matrix.python-version }}
 
       - name: Run non-browser unit & integration tests
+        env:
+          PYTHONUTF8: "1"
         run: uv run --no-sync python -m unittest -v tests.test_course_selector.ScheduleTests tests.test_course_selector.JwtAndSessionTests tests.test_course_selector.ErrorClassificationTests tests.test_course_selector.ClientAndRunnerTests tests.test_course_selector.ObserverAndAnalyzerTests tests.test_course_selector.ConfigGuiAndExtensionTests tests.test_course_selector.RealBrowserE2ETest.test_burst_strategy_and_stats_history

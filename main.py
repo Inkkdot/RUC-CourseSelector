@@ -79,7 +79,18 @@ HELP_TEXT = """可用命令：
 COMMANDS = ("gui", "config", "choose", "add", "list", "delete", "run", "observe", "analyze", "status", "check", "exit", "help")
 
 
+def _configure_console_utf8() -> None:
+    """在英文区域 Windows（默认 cp1252）等环境下避免输出中文触发 UnicodeEncodeError。"""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (AttributeError, OSError, ValueError):
+                pass
+
+
 def configure_logging() -> logging.Logger:
+    _configure_console_utf8()
     ensure_data_dirs()
     logger = logging.getLogger("ruccourse")
     if logger.handlers:
@@ -760,6 +771,7 @@ def interactive_loop(
 
 
 def main(argv: list[str] | None = None) -> int:
+    _configure_console_utf8()
     logger = configure_logging()
     store = TargetStore()
     query_sessions = QuerySessionStore()
